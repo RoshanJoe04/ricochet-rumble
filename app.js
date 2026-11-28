@@ -15,10 +15,10 @@ document.getElementById('play_pause').addEventListener('click', togglePlayPause)
 const startPieces = [
   '', '', 'redCannon', 'redTitan', '', '', '', '',
   '', '', '', '', 'redSemiRicochet', 'redRicochet', '', '',
-  '', '', '', '', '', 'redTank', '', '',
   '', '', '', '', '', '', '', '',
   '', '', '', '', '', '', '', '',
-  '', 'blueTank', '', '', '', '', '', '',
+  '', '', '', '', '', '', '', '',
+  '', '', '', '', '', '', '', '',
   '', '', '', '', '', '', '', '',
   'blueSemiRicochet', 'blueRicochet', '', '', 'blueTitan', 'blueCannon', '', '',
 ];
@@ -65,11 +65,8 @@ function clickablepieces(e) {
     clearPossibleMoves();
     startpositionid = Number(target.parentElement.getAttribute('square-id') || target.getAttribute('square-id'));
     // Determine move range based on piece type
-    if (target.innerHTML.trim() !== '' && target.innerHTML.trim() !== 'Cannon') {
-      generatePossibleMoves(startpositionid, 'all');
-    } else if (target.innerHTML.trim() === 'Cannon') {
-      generatePossibleMoves(startpositionid, 'cannon');
-    }
+    generatePossibleMoves(startpositionid,
+                          target.classList.contains('cannon') ? 'cannon' : 'all');
   }
 }
 
@@ -82,7 +79,7 @@ function generatePossibleMoves(position, type) {
     const moveRow = Math.floor(id / width) + 1;
     const moveCol = (id % width) + 1;
     const square = document.querySelector(`[square-id="${id}"]`);
-    if (square && square.innerHTML === '') {
+    if (square && !square.querySelector('.piece')) {
       if (type === 'all' && Math.abs(row - moveRow) <= 1 && Math.abs(col - moveCol) <= 1) {
         possibleMoveIds.push(id);
       }
@@ -109,20 +106,18 @@ function clearPossibleMoves() {
 
 function movePiece(e) {
   if (isPaused || gameOver) return;
-  const clickedSquare = e.target;
+  const clickedSquare = e.currentTarget;
   if (clickedSquare.classList.contains('possible-move')) {
     const originSquare = document.querySelector(`[square-id="${startpositionid}"]`);
-    const piece = originSquare.innerHTML;
-    clickedSquare.innerHTML = piece;
-    originSquare.innerHTML = '';
+    const piece = originSquare.querySelector('.piece');
+    if (!piece) return;
+    // Leave any bullet that is passing through behind on its own path.
+    piece.querySelectorAll('.bullet').forEach(b => originSquare.appendChild(b));
+    clickedSquare.appendChild(piece);  // moves the element, keeps its rotation
     clearPossibleMoves();
     shootBullet();
     switchPlayer();
-
-    if (selectedPiece) {
-      selectedPiece.style.transform = 'none';
-      selectedPiece = null;
-    }
+    selectedPiece = null;
   }
 }
 
@@ -182,6 +177,11 @@ function shootBullet() {
     // keeps travelling across the new game's board and can 'hit' a titan.
     if (firedInGame !== gameId) {
       bullet.remove();
+      return;
+    }
+    // Paused: hold position and check again shortly (no movement, no hits).
+    if (isPaused) {
+      setTimeout(bulletMovement, 100);
       return;
     }
     if (direction === 'up') bulletpos -= width;
@@ -262,11 +262,7 @@ function shootBullet() {
       }
     }
 
-    if (nextSquare.firstChild) {
-      nextSquare.firstChild.appendChild(bullet);
-    } else {
-      nextSquare.appendChild(bullet);
-    }
+    nextSquare.appendChild(bullet);
     
     // When a titan of the opposite player is hit.
     if (nextSquare.querySelector(`.titan.${oppositePlayer}`)) {
