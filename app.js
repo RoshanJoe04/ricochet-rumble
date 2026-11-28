@@ -4,6 +4,8 @@ const infoDisplay = document.querySelector("#info-display");
 const width = 8;
 let selectedPiece = null;
 let isPaused = false;
+let gameOver = false;   // true while the titan-hit explosion is playing
+let gameId = 0;         // bumped on reset so in-flight bullets stop
 
 document.getElementById('RotateClockwise').addEventListener('click', rotateClockwise);
 document.getElementById('RotateAnticlockwise').addEventListener('click', rotateAnticlockwise);
@@ -51,6 +53,7 @@ allsquares.forEach(square => {
 let startpositionid;
 
 function clickablepieces(e) {
+  if (gameOver) return;
   const target = e.target;
   // Allow moves on pieces or squares marked as possible-move
   if (!target.classList.contains(currentPlayer) && !target.classList.contains('possible-move'))
@@ -58,9 +61,7 @@ function clickablepieces(e) {
 
   // If a player's piece is clicked (and not on a possible move)
   if (target.classList.contains(currentPlayer) && !target.classList.contains('possible-move')) {
-    if (target.id.includes('ricochet')) {
-      selectedPiece = target;
-    }
+    selectedPiece = target.id.includes('ricochet') ? target : null;
     clearPossibleMoves();
     startpositionid = Number(target.parentElement.getAttribute('square-id') || target.getAttribute('square-id'));
     // Determine move range based on piece type
@@ -107,6 +108,7 @@ function clearPossibleMoves() {
 }
 
 function movePiece(e) {
+  if (isPaused || gameOver) return;
   const clickedSquare = e.target;
   if (clickedSquare.classList.contains('possible-move')) {
     const originSquare = document.querySelector(`[square-id="${startpositionid}"]`);
@@ -130,14 +132,24 @@ function switchPlayer() {
 
 function playCannonFire() {
   const cannonAudio = new Audio('audio/cannon-shot-14799.mp3');
-  cannonAudio.play();
+  // play() rejects if the browser blocks autoplay; sound is optional.
+  cannonAudio.play().catch(() => {});
 }
 
 function playTitanExplosion(callback) {
   const explosionAudio = new Audio('audio/medium-explosion-40472.mp3');
-  explosionAudio.play();
-  // Call the callback once the explosion audio has finished playing.
-  explosionAudio.onended = callback;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    callback();
+  };
+  // Call the callback once the explosion audio has finished playing. If the
+  // audio cannot play (autoplay blocked, file missing) 'ended' never fires,
+  // which used to leave the game running forever after a titan was hit.
+  explosionAudio.onended = finish;
+  explosionAudio.onerror = finish;
+  explosionAudio.play().catch(finish);
 }
 
 function shootBullet() {
@@ -145,6 +157,7 @@ function shootBullet() {
   const cannon = document.querySelector(cannonSelector);
   let bulletpos = Number(cannon.parentElement.getAttribute('square-id'));
   const firingPlayer = currentPlayer;
+  const firedInGame = gameId;
   let direction = firingPlayer === 'red' ? 'down' : 'up';
 
   const bullet = document.createElement('div');
@@ -165,6 +178,12 @@ function shootBullet() {
   updateBulletRotation();
 
   function bulletMovement() {
+    // The board was reset while this bullet was in flight: drop it, or it
+    // keeps travelling across the new game's board and can 'hit' a titan.
+    if (firedInGame !== gameId) {
+      bullet.remove();
+      return;
+    }
     if (direction === 'up') bulletpos -= width;
     else if (direction === 'down') bulletpos += width;
     else if (direction === 'right') bulletpos += 1;
@@ -251,6 +270,10 @@ function shootBullet() {
     
     // When a titan of the opposite player is hit.
     if (nextSquare.querySelector(`.titan.${oppositePlayer}`)) {
+      // Freeze the game (timer + input) while the explosion plays.
+      gameOver = true;
+      stopTimer();
+      clearPossibleMoves();
       // Play explosion sound and, once finished, end the game.
       playTitanExplosion(() => {
         alert(`Game Over: ${firingPlayer} wins`);
@@ -266,6 +289,7 @@ function shootBullet() {
 }
 
 function startTimer() {
+  clearInterval(timerInterval);  // never run two intervals at once
   timerInterval = setInterval(() => {
     if (currentPlayer === 'red') {
       redPlayerTime--;
@@ -280,8 +304,7 @@ function startTimer() {
         resetGame();
       }
     }
-    document.getElementById('red-timer').textContent = formatTime(redPlayerTime);
-    document.getElementById('blue-timer').textContent = formatTime(bluePlayerTime);
+    updateTimerDisplay();
   }, 1000);
 }
 
@@ -295,10 +318,26 @@ function stopTimer() {
   clearInterval(timerInterval);
 }
 
+function updateTimerDisplay() {
+  document.getElementById('red-timer').textContent = formatTime(redPlayerTime);
+  document.getElementById('blue-timer').textContent = formatTime(bluePlayerTime);
+}
+
 function resetGame() {
   currentPlayer = 'blue';
   redPlayerTime = 300;
   bluePlayerTime = 300;
+  gameId++;
+  gameOver = false;
+  // The old pieces are replaced below, so any selection now points at a
+  // detached element (Rotate would otherwise "use" a turn on it).
+  selectedPiece = null;
+  // Resetting while paused used to leave clicks disabled, and the next
+  // Play press started a second timer interval (clock ran at 2x speed).
+  isPaused = false;
+  allsquares.forEach(square => {
+    square.addEventListener('click', clickablepieces);
+  });
   startPieces.forEach((startPiece, i) => {
     const square = document.querySelector(`[square-id="${i}"]`);
     if (square) {
@@ -306,11 +345,13 @@ function resetGame() {
     }
   });
   clearPossibleMoves();
+  updateTimerDisplay();
   stopTimer();
   startTimer();
 }
 
 function rotateClockwise() {
+  if (isPaused || gameOver) return;
   if (selectedPiece && selectedPiece.id.includes('ricochet')) {
     let angle = Number(selectedPiece.getAttribute('angle'));
     angle += 90;
@@ -324,6 +365,7 @@ function rotateClockwise() {
 }
 
 function rotateAnticlockwise() {
+  if (isPaused || gameOver) return;
   if (selectedPiece && selectedPiece.id.includes('ricochet')) {
     let angle = Number(selectedPiece.getAttribute('angle'));
     angle += 270;
@@ -337,9 +379,14 @@ function rotateAnticlockwise() {
 }
 
 function togglePlayPause() {
+  if (gameOver) return;
   isPaused = !isPaused;
   if (isPaused) {
     stopTimer();
+    // Highlighted squares keep their movePiece listeners, so clear them or
+    // a move can still be made while paused.
+    clearPossibleMoves();
+    selectedPiece = null;
     allsquares.forEach(square => {
       square.removeEventListener('click', clickablepieces);
     });
